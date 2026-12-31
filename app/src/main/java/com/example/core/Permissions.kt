@@ -1,0 +1,68 @@
+package com.example.core
+
+enum class UserRole {
+    OWNER,
+    MANAGER,
+    CASHIER
+}
+
+enum class PosPermission {
+    SELL_AND_COLLECT,
+    DISCOUNT_OR_PRICE_CHANGE,
+    RETURN_OR_VOID,
+    PURCHASES_AND_STOCK_ADJUST,
+    VIEW_COST_AND_PROFIT,
+    MANAGE_USERS_SETTINGS_BACKUP,
+    MANAGE_EXPENSES,
+    DAY_CLOSING
+}
+
+class PermissionDeniedException(val permission: PosPermission, message: String = "Permission denied: ${permission.name}") :
+    SecurityException(message)
+
+data class RoleActor(
+    val userId: String,
+    val name: String,
+    val role: UserRole,
+    val maxDiscountBps: Int,
+    val canSeeCostProfit: Boolean
+)
+
+/**
+ * Domain-layer RBAC enforcement matching the Universal POS permission matrix.
+ * Always called inside Repository methods (not only by hiding buttons).
+ */
+object PermissionPolicy {
+    fun hasPermission(actor: RoleActor, permission: PosPermission): Boolean {
+        return when (permission) {
+            PosPermission.SELL_AND_COLLECT -> true
+            PosPermission.DISCOUNT_OR_PRICE_CHANGE -> true // Cashiers checked against maxDiscountBps separately
+            PosPermission.RETURN_OR_VOID -> actor.role == UserRole.OWNER || actor.role == UserRole.MANAGER
+            PosPermission.PURCHASES_AND_STOCK_ADJUST -> actor.role == UserRole.OWNER || actor.role == UserRole.MANAGER
+            PosPermission.VIEW_COST_AND_PROFIT -> when (actor.role) {
+                UserRole.OWNER -> true
+                UserRole.MANAGER -> actor.canSeeCostProfit
+                UserRole.CASHIER -> false
+            }
+            PosPermission.MANAGE_USERS_SETTINGS_BACKUP -> actor.role == UserRole.OWNER
+            PosPermission.MANAGE_EXPENSES -> actor.role == UserRole.OWNER || actor.role == UserRole.MANAGER
+            PosPermission.DAY_CLOSING -> true
+        }
+    }
+
+    fun requirePermission(actor: RoleActor, permission: PosPermission) {
+        if (!hasPermission(actor, permission)) {
+            throw PermissionDeniedException(permission)
+        }
+    }
+
+    fun requireDiscountAllowed(actor: RoleActor, effectiveDiscountBps: Int, hasApproval: Boolean) {
+        if (actor.role == UserRole.OWNER || actor.role == UserRole.MANAGER || hasApproval) return
+        if (effectiveDiscountBps > actor.maxDiscountBps) {
+            throw PermissionDeniedException(
+                PosPermission.DISCOUNT_OR_PRICE_CHANGE,
+                "Discount exceeds cashier limit (${actor.maxDiscountBps / 100}%)"
+            )
+        }
+    }
+}

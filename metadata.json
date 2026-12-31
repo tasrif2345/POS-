@@ -1,0 +1,6 @@
+{
+  "name": "Universal POS",
+  "description": "Offline-first retail point of sale for Bangladesh shops with Bengali/English UI, inventory, billing, ledgers, expenses, day closing, PDF invoices, and encrypted backups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
