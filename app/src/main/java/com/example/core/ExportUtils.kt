@@ -180,7 +180,7 @@ object ExportUtils {
         val right = paperWidthPt - 12f
         var y = 26f
 
-        canvas.drawText(settings.shopName.ifBlank { "Universal POS" }, cx, y, titlePaint)
+        canvas.drawText(settings.shopName.ifBlank { "Loos POS" }, cx, y, titlePaint)
         y += 14f
         bodyPaint.textAlign = Paint.Align.CENTER
         if (settings.address.isNotBlank()) {
@@ -274,13 +274,13 @@ object ExportUtils {
     /** Generates a downloadable CSV template file and launches share/save sheet. */
     fun shareCsvTemplate(context: Context): File {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val file = File(dir, "universal_pos_product_template.csv")
+        val file = File(dir, "loos_pos_product_template.csv")
         file.writeText(CSV_TEMPLATE, Charsets.UTF_8)
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/csv"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Universal POS Product Import Template")
+            putExtra(Intent.EXTRA_SUBJECT, "Loos POS Product Import Template")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Share CSV Template"))
@@ -303,7 +303,7 @@ object ExportUtils {
             val space = (width - l.length - r.length).coerceAtLeast(1)
             sb.appendLine(l + " ".repeat(space) + r)
         }
-        sb.appendLine(settings.shopName.ifBlank { "Universal POS" })
+        sb.appendLine(settings.shopName.ifBlank { "Loos POS" })
         if (settings.address.isNotBlank()) sb.appendLine(settings.address)
         if (settings.phone.isNotBlank()) sb.appendLine(settings.phone)
         sb.appendLine(rule)

@@ -20,20 +20,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,6 +63,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -77,8 +83,16 @@ import com.example.ui.PosViewModel
 import com.example.ui.components.BarcodeScannerDialog
 import com.example.ui.components.CleanCard
 import com.example.ui.components.EmptyState
+import com.example.ui.components.LoosFilterPill
 import com.example.ui.components.PosSearchField
 import com.example.ui.components.StatusPill
+import com.example.ui.components.TopBarActionCircle
+import com.example.ui.theme.AmberContainerDark
+import com.example.ui.theme.AmberContainerLight
+import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.CrimsonContainerDark
+import com.example.ui.theme.CrimsonContainerLight
+import com.example.ui.theme.CrimsonError
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,6 +105,7 @@ fun ProductsScreen(
 ) {
     val s = LocalStrings.current
     val lang = s.language
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val canEdit = vm.can(PosPermission.PURCHASES_AND_STOCK_ADJUST)
     val canSeeCost = vm.can(PosPermission.VIEW_COST_AND_PROFIT)
 
@@ -102,6 +117,7 @@ fun ProductsScreen(
     var showAddSheet by remember { mutableStateOf(false) }
     var stockAdjustProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var historyProduct by remember { mutableStateOf<ProductEntity?>(null) }
+    var archiveConfirmProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var showCatUnitDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var showSearchScanner by remember { mutableStateOf(false) }
@@ -128,6 +144,7 @@ fun ProductsScreen(
             if (canEdit) {
                 FloatingActionButton(
                     onClick = { editingProduct = null; showAddSheet = true },
+                    shape = RoundedCornerShape(18.dp),
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.testTag("add_product_fab")
@@ -143,8 +160,8 @@ fun ProductsScreen(
                 .padding(innerPadding)
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -154,16 +171,24 @@ fun ProductsScreen(
                     Text(
                         text = "${s.productsTitle} (${Accounting.localizeDigits(filtered.size.toString(), lang)})",
                         style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (canEdit) {
-                        Row {
-                            IconButton(onClick = { showCatUnitDialog = true }) {
-                                Icon(Icons.Outlined.Category, contentDescription = s.categoriesAndUnits)
-                            }
-                            IconButton(onClick = { showImportDialog = true }) {
-                                Icon(Icons.Outlined.UploadFile, contentDescription = s.importCsv)
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TopBarActionCircle(
+                                icon = Icons.Outlined.Category,
+                                contentDescription = s.categoriesAndUnits,
+                                onClick = { showCatUnitDialog = true }
+                            )
+                            TopBarActionCircle(
+                                icon = Icons.Outlined.UploadFile,
+                                contentDescription = s.importCsv,
+                                onClick = { showImportDialog = true }
+                            )
                         }
                     }
                 }
@@ -182,22 +207,22 @@ fun ProductsScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilterChip(
-                        selected = selectedCategoryId == null,
-                        onClick = { selectedCategoryId = null },
-                        label = { Text(s.all) }
+                    LoosFilterPill(
+                        text = s.all,
+                        selected = selectedCategoryId == null && !showArchived,
+                        onClick = { selectedCategoryId = null }
                     )
                     categories.forEach { cat ->
-                        FilterChip(
+                        LoosFilterPill(
+                            text = if (lang == AppLanguage.BN) cat.nameBn else cat.nameEn,
                             selected = selectedCategoryId == cat.id,
-                            onClick = { selectedCategoryId = if (selectedCategoryId == cat.id) null else cat.id },
-                            label = { Text(if (lang == AppLanguage.BN) cat.nameBn else cat.nameEn) }
+                            onClick = { selectedCategoryId = if (selectedCategoryId == cat.id) null else cat.id }
                         )
                     }
-                    FilterChip(
+                    LoosFilterPill(
+                        text = s.showArchived,
                         selected = showArchived,
-                        onClick = { showArchived = !showArchived },
-                        label = { Text(s.showArchived) }
+                        onClick = { showArchived = !showArchived }
                     )
                 }
             }
@@ -212,45 +237,92 @@ fun ProductsScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 88.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(filtered, key = { it.id }) { prod ->
                         val unitCode = unitsMap[prod.unitId]?.code ?: "pcs"
                         val cat = catMap[prod.categoryId]
                         val isLow = !prod.archived && prod.minStockMilli > 0L && prod.stockQtyMilli <= prod.minStockMilli
-                        CleanCard(onClick = if (canEdit) { { editingProduct = prod; showAddSheet = true } } else null) {
-                            Column(modifier = Modifier.padding(14.dp)) {
+                        val initial = prod.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "P"
+                        var menuExpanded by remember { mutableStateOf(false) }
+
+                        CleanCard(
+                            cornerRadius = 18.dp,
+                            onClick = if (canEdit) { { editingProduct = prod; showAddSheet = true } } else null
+                        ) {
+                            Column(modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Top
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = initial,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = prod.name,
                                             style = MaterialTheme.typography.titleMedium,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = listOfNotNull(
-                                                cat?.let { if (lang == AppLanguage.BN) it.nameBn else it.nameEn },
-                                                prod.sku.ifBlank { null },
-                                                prod.barcode.ifBlank { null }
-                                            ).joinToString(" • "),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        val meta = listOfNotNull(
+                                            cat?.let { if (lang == AppLanguage.BN) it.nameBn else it.nameEn },
+                                            prod.sku.ifBlank { null },
+                                            prod.barcode.ifBlank { null }
+                                        ).joinToString(" • ")
+                                        if (meta.isNotBlank()) {
+                                            Text(
+                                                text = meta,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            StatusPill(
+                                                text = "${Accounting.milliToString(prod.stockQtyMilli, lang)} $unitCode",
+                                                containerColor = if (isLow) (if (isDark) AmberContainerDark else AmberContainerLight) else MaterialTheme.colorScheme.surfaceVariant,
+                                                contentColor = if (isLow) AmberWarning else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (isLow) {
+                                                StatusPill(
+                                                    text = s.lowStock,
+                                                    containerColor = if (isDark) CrimsonContainerDark else CrimsonContainerLight,
+                                                    contentColor = CrimsonError
+                                                )
+                                            }
+                                            if (prod.archived) {
+                                                StatusPill(
+                                                    text = s.archive,
+                                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
                                             text = Accounting.formatMoney(prod.retailPricePaisa, lang),
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                         if (canSeeCost) {
                                             Text(
@@ -260,47 +332,52 @@ fun ProductsScreen(
                                             )
                                         }
                                     }
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        StatusPill(
-                                            text = "${Accounting.milliToString(prod.stockQtyMilli, lang)} $unitCode",
-                                            containerColor = if (isLow) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                            contentColor = if (isLow) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface
-                                        )
-                                        if (isLow) {
-                                            StatusPill(
-                                                text = s.lowStock,
-                                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                    Box {
+                                        IconButton(
+                                            onClick = { menuExpanded = true },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.MoreVert,
+                                                contentDescription = s.tabMore,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        if (prod.archived) {
-                                            StatusPill(
-                                                text = s.archive,
-                                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
-                                        }
-                                    }
-                                    Row {
-                                        IconButton(onClick = { historyProduct = prod }) {
-                                            Icon(Icons.Outlined.History, contentDescription = s.stockHistory, modifier = Modifier.size(20.dp))
-                                        }
-                                        if (canEdit) {
-                                            IconButton(onClick = { stockAdjustProduct = prod }) {
-                                                Icon(Icons.Outlined.Tune, contentDescription = s.stockAdjustment, modifier = Modifier.size(20.dp))
+                                        DropdownMenu(
+                                            expanded = menuExpanded,
+                                            onDismissRequest = { menuExpanded = false }
+                                        ) {
+                                            if (canEdit) {
+                                                DropdownMenuItem(
+                                                    text = { Text(s.edit) },
+                                                    leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                                                    onClick = { menuExpanded = false; editingProduct = prod; showAddSheet = true }
+                                                )
                                             }
-                                            IconButton(onClick = { vm.toggleProductArchived(prod) }) {
-                                                Icon(
-                                                    if (prod.archived) Icons.Outlined.RestoreFromTrash else Icons.Outlined.Archive,
-                                                    contentDescription = if (prod.archived) s.restore else s.archive,
-                                                    modifier = Modifier.size(20.dp)
+                                            DropdownMenuItem(
+                                                text = { Text(s.stockHistory) },
+                                                leadingIcon = { Icon(Icons.Outlined.History, contentDescription = null) },
+                                                onClick = { menuExpanded = false; historyProduct = prod }
+                                            )
+                                            if (canEdit) {
+                                                DropdownMenuItem(
+                                                    text = { Text(s.stockAdjustment) },
+                                                    leadingIcon = { Icon(Icons.Outlined.Tune, contentDescription = null) },
+                                                    onClick = { menuExpanded = false; stockAdjustProduct = prod }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (prod.archived) s.restore else s.archive) },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            if (prod.archived) Icons.Outlined.RestoreFromTrash else Icons.Outlined.Archive,
+                                                            contentDescription = null
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        menuExpanded = false
+                                                        if (prod.archived) vm.toggleProductArchived(prod)
+                                                        else archiveConfirmProduct = prod
+                                                    }
                                                 )
                                             }
                                         }
@@ -312,6 +389,31 @@ fun ProductsScreen(
                 }
             }
         }
+    }
+
+    archiveConfirmProduct?.let { prod ->
+        AlertDialog(
+            onDismissRequest = { archiveConfirmProduct = null },
+            title = { Text(s.archiveConfirmTitle, fontWeight = FontWeight.Bold) },
+            text = { Text("${prod.name} — ${s.archiveConfirmBody}") },
+            dismissButton = {
+                OutlinedButton(onClick = { archiveConfirmProduct = null }, shape = RoundedCornerShape(12.dp)) {
+                    Text(s.cancel)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.toggleProductArchived(prod)
+                        archiveConfirmProduct = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonError),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(s.archive)
+                }
+            }
+        )
     }
 
     if (showAddSheet) {
@@ -380,6 +482,7 @@ fun ProductsScreen(
         )
     }
 }
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -582,7 +685,10 @@ private fun StockAdjustmentDialog(
         onDismissRequest = onDismiss,
         title = { Text("${s.stockAdjustment} — ${product.name}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text("${s.currentStock}: ${Accounting.milliToString(product.stockQtyMilli, s.language)}")
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),

@@ -57,7 +57,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import com.example.core.Accounting
 import com.example.core.LocalStrings
 import com.example.data.CashSessionEntity
@@ -74,8 +79,18 @@ import com.example.ui.PosViewModel
 import com.example.ui.components.CleanCard
 import com.example.ui.components.DetailRow
 import com.example.ui.components.EmptyState
+import com.example.ui.components.LoosFilterPill
+import com.example.ui.components.PosSearchField
 import com.example.ui.components.SegmentedToggle
 import com.example.ui.components.StatusPill
+import com.example.ui.components.TopBarActionCircle
+import com.example.ui.theme.AmberContainerDark
+import com.example.ui.theme.AmberContainerLight
+import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.SuccessContainerDark
+import com.example.ui.theme.SuccessContainerLight
+import com.example.ui.theme.SuccessGreen
+import java.util.Calendar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,17 +104,31 @@ fun SubScreenScaffold(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text(title, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = title,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    navigationIcon = {
+                        Box(modifier = Modifier.padding(start = 8.dp, end = 4.dp)) {
+                            TopBarActionCircle(
+                                icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "Back",
+                                onClick = onBack
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    )
                 )
-            )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
         },
         floatingActionButton = { fab?.invoke() },
         content = content
@@ -116,7 +145,37 @@ fun PurchasesScreen(
 ) {
     val s = LocalStrings.current
     val lang = s.language
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     var showCreate by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
+    var timeFilter by remember { mutableStateOf(0) } // 0 = All, 1 = This month, 2 = Last month
+
+    val filteredPurchases = remember(purchases, search, timeFilter) {
+        val q = search.trim().lowercase()
+        val cal = Calendar.getInstance()
+        val curYear = cal.get(Calendar.YEAR)
+        val curMonth = cal.get(Calendar.MONTH)
+        purchases.filter { p ->
+            val matchesQuery = q.isEmpty() ||
+                p.supplierNameSnapshot.lowercase().contains(q) ||
+                p.invoiceNumber.lowercase().contains(q)
+            val matchesTime = if (timeFilter == 0) {
+                true
+            } else {
+                val pCal = Calendar.getInstance().apply { timeInMillis = p.createdAtUtc }
+                val pYear = pCal.get(Calendar.YEAR)
+                val pMonth = pCal.get(Calendar.MONTH)
+                if (timeFilter == 1) {
+                    pYear == curYear && pMonth == curMonth
+                } else {
+                    val lastMonth = if (curMonth == 0) 11 else curMonth - 1
+                    val lastYear = if (curMonth == 0) curYear - 1 else curYear
+                    pYear == lastYear && pMonth == lastMonth
+                }
+            }
+            matchesQuery && matchesTime
+        }
+    }
 
     SubScreenScaffold(
         title = s.purchases,
@@ -124,43 +183,104 @@ fun PurchasesScreen(
         fab = {
             FloatingActionButton(
                 onClick = { showCreate = true },
+                shape = RoundedCornerShape(18.dp),
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary
             ) { Icon(Icons.Outlined.Add, contentDescription = s.newPurchase) }
         }
     ) { padding ->
-        if (purchases.isEmpty()) {
-            EmptyState(
-                icon = Icons.Outlined.ShoppingBag,
-                title = s.purchases,
-                actionLabel = s.newPurchase,
-                onAction = { showCreate = true },
-                modifier = Modifier.padding(padding)
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(purchases, key = { it.id }) { p ->
-                    CleanCard {
-                        Row(
-                            Modifier.fillMaxWidth().padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text("${p.invoiceNumber} • ${p.supplierNameSnapshot}", style = MaterialTheme.typography.titleSmall)
-                                Text(Accounting.formatDateTime(p.createdAtUtc, lang), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(Accounting.formatMoney(p.totalPaisa, lang), fontWeight = FontWeight.Bold)
-                                if (p.duePaisa > 0L) {
+                PosSearchField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = s.searchSupplier,
+                    testTag = "purchases_search"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LoosFilterPill(s.filterAllTime, selected = timeFilter == 0, onClick = { timeFilter = 0 })
+                    LoosFilterPill(s.filterThisMonth, selected = timeFilter == 1, onClick = { timeFilter = 1 })
+                    LoosFilterPill(s.filterLastMonth, selected = timeFilter == 2, onClick = { timeFilter = 2 })
+                }
+            }
+
+            if (filteredPurchases.isEmpty()) {
+                EmptyState(
+                    icon = Icons.Outlined.ShoppingBag,
+                    title = s.purchases,
+                    actionLabel = s.newPurchase,
+                    onAction = { showCreate = true }
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(filteredPurchases, key = { it.id }) { p ->
+                        val hasDue = p.duePaisa > 0L
+                        CleanCard(cornerRadius = 18.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(13.dp))
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ShoppingBag,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = p.invoiceNumber,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = Accounting.formatDateTime(p.createdAtUtc, lang),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = p.supplierNameSnapshot,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = Accounting.formatMoney(p.totalPaisa, lang),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                     StatusPill(
-                                        "${s.due} ${Accounting.formatMoney(p.duePaisa, lang)}",
-                                        MaterialTheme.colorScheme.tertiaryContainer,
-                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                        text = if (hasDue) "${s.due} ${Accounting.formatMoney(p.duePaisa, lang)}" else s.completedStatus,
+                                        containerColor = if (hasDue) (if (isDark) AmberContainerDark else AmberContainerLight) else (if (isDark) SuccessContainerDark else SuccessContainerLight),
+                                        contentColor = if (hasDue) AmberWarning else SuccessGreen
                                     )
                                 }
                             }
@@ -324,13 +444,16 @@ fun ExpensesScreen(
             onDismissRequest = { showDialog = false },
             title = { Text(if (editing == null) s.addExpense else s.edit) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         cats.forEach { c -> FilterChip(selected = cat == c, onClick = { cat = c }, label = { Text(c) }) }
                     }
                     OutlinedTextField(value = title, onValueChange = { title = it; err = null }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = amount, onValueChange = { amount = it; err = null }, label = { Text(s.amount) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("CASH", "BKASH", "NAGAD", "BANK").forEach { m ->
                             FilterChip(selected = method == m, onClick = { method = m }, label = { Text(m) })
                         }

@@ -15,6 +15,7 @@ import com.example.core.RoleActor
 import com.example.core.TaxMode
 import com.example.core.UserRole
 import com.example.data.AuditLogEntity
+import com.example.data.AuthAttemptEntity
 import com.example.data.AuthResult
 import com.example.data.BackupRecordEntity
 import com.example.data.BusinessSettingsEntity
@@ -34,6 +35,7 @@ import com.example.data.SaleDraftLine
 import com.example.data.SaleEntity
 import com.example.data.SaleItemEntity
 import com.example.data.SalePaymentEntity
+import com.example.data.SessionEntity
 import com.example.data.StockMovementEntity
 import com.example.data.UnitEntity
 import com.example.data.UserEntity
@@ -51,6 +53,8 @@ import kotlinx.coroutines.withContext
 
 enum class MainTab { HOME, SALES, PRODUCTS, LEDGER, MORE }
 
+enum class AuthScreenMode { LOGIN, CREATE_ACCOUNT }
+
 enum class MoreRoute {
     MENU,
     PURCHASES,
@@ -58,6 +62,7 @@ enum class MoreRoute {
     DAY_CLOSING,
     REPORTS,
     USERS,
+    SECURITY,
     SETTINGS,
     BACKUP,
     PRINTER,
@@ -112,6 +117,10 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val backupRecords: StateFlow<List<BackupRecordEntity>> = repo.backupRecordsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val sessions: StateFlow<List<SessionEntity>> = repo.sessionsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val authAttempts: StateFlow<List<AuthAttemptEntity>> = repo.authAttemptsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Initialization & Session
     private val _initialized = MutableStateFlow(false)
@@ -119,6 +128,15 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _currentUser = MutableStateFlow<UserEntity?>(null)
     val currentUser: StateFlow<UserEntity?> = _currentUser.asStateFlow()
+
+    private val _currentSession = MutableStateFlow<SessionEntity?>(null)
+    val currentSession: StateFlow<SessionEntity?> = _currentSession.asStateFlow()
+
+    private val _authScreenMode = MutableStateFlow(AuthScreenMode.LOGIN)
+    val authScreenMode: StateFlow<AuthScreenMode> = _authScreenMode.asStateFlow()
+
+    private val _showAuthCreateFromSession = MutableStateFlow(false)
+    val showAuthCreateFromSession: StateFlow<Boolean> = _showAuthCreateFromSession.asStateFlow()
 
     private val _pendingRecoveryKey = MutableStateFlow<String?>(null)
     val pendingRecoveryKey: StateFlow<String?> = _pendingRecoveryKey.asStateFlow()
@@ -159,11 +177,62 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _lastInteractionUtc = MutableStateFlow(System.currentTimeMillis())
 
+    private val _backgroundedAtUtc = MutableStateFlow<Long?>(null)
+
     init {
         viewModelScope.launch {
-            settings.collect {
-                _initialized.value = true
+            var restoredChecked = false
+            settings.collect { currentSettings ->
+                if (!restoredChecked && currentSettings != null) {
+                    restoredChecked = true
+                    val hasOwner = repo.ownerAccountExists()
+                    if (!hasOwner && !currentSettings.setupCompleted) {
+                        _authScreenMode.value = AuthScreenMode.CREATE_ACCOUNT
+                    } else {
+                        val restored = runCatching { repo.restoreActiveSession() }.getOrNull()
+                        if (restored != null) {
+                            _currentUser.value = restored.first
+                            _currentSession.value = restored.second
+                            _lastInteractionUtc.value = System.currentTimeMillis()
+                        } else {
+                            _authScreenMode.value = AuthScreenMode.LOGIN
+                        }
+                    }
+                    _initialized.value = true
+                } else if (!restoredChecked) {
+                    // First null emission from Eagerly StateFlow before DB emits; check owner count directly
+                    val hasOwner = runCatching { repo.ownerAccountExists() }.getOrDefault(false)
+                    if (!hasOwner) {
+                        _authScreenMode.value = AuthScreenMode.CREATE_ACCOUNT
+                    } else {
+                        val restored = runCatching { repo.restoreActiveSession() }.getOrNull()
+                        if (restored != null) {
+                            _currentUser.value = restored.first
+                            _currentSession.value = restored.second
+                        }
+                    }
+                    restoredChecked = true
+                    _initialized.value = true
+                }
             }
+        }
+    }
+
+    fun onAppBackgrounded() {
+        _backgroundedAtUtc.value = System.currentTimeMillis()
+    }
+
+    fun onAppResumed() {
+        val bg = _backgroundedAtUtc.value ?: return
+        _backgroundedAtUtc.value = null
+        val user = _currentUser.value ?: return
+        val session = _currentSession.value
+        val now = System.currentTimeMillis()
+        val lockMin = settings.value?.autoLockMinutes ?: 15
+        val sessionExpired = session != null && session.expiresAtUtc <= now
+        val idleExpired = lockMin > 0 && (now - bg) >= lockMin * 60_000L
+        if ((sessionExpired || idleExpired) && user.active) {
+            lockSession()
         }
     }
 
@@ -243,11 +312,100 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
         _pendingRecoveryKey.value = null
     }
 
+    fun openCreateAccountScreen(fromSignedInSession: Boolean = false) {
+        if (fromSignedInSession) {
+            _showAuthCreateFromSession.value = true
+        } else {
+            _authScreenMode.value = AuthScreenMode.CREATE_ACCOUNT
+        }
+    }
+
+    fun openLoginScreen() {
+        _showAuthCreateFromSession.value = false
+        _authScreenMode.value = AuthScreenMode.LOGIN
+    }
+
+    fun closeCreateAccountFromSession() {
+        _showAuthCreateFromSession.value = false
+    }
+
+    fun createAccount(
+        email: String,
+        role: UserRole,
+        password: String,
+        shopName: String,
+        onSuccess: (UserEntity) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            try {
+                val res = repo.createAccount(
+                    email = email,
+                    role = role,
+                    password = password,
+                    shopName = shopName,
+                    actor = actor(),
+                    languageCode = currentLanguage().code
+                )
+                if (_showAuthCreateFromSession.value) {
+                    // Created from an existing Owner session: stay signed in or close modal
+                    _showAuthCreateFromSession.value = false
+                    emitMessage("${res.user.role} account created")
+                } else {
+                    _currentUser.value = res.user
+                    _currentSession.value = res.session
+                    _currentTab.value = MainTab.HOME
+                    _moreRoute.value = MoreRoute.MENU
+                    _lastInteractionUtc.value = System.currentTimeMillis()
+                }
+                if (res.recoveryKey != null) {
+                    _pendingRecoveryKey.value = res.recoveryKey
+                }
+                onSuccess(res.user)
+            } catch (e: Exception) {
+                onError(e.message ?: "Could not create account")
+            }
+        }
+    }
+
+    fun loginWithRoleAndPassword(
+        role: UserRole,
+        password: String,
+        selectedUserId: String? = null,
+        onResult: (AuthResult) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repo.loginWithRoleAndPassword(role, password, selectedUserId)
+            if (res is AuthResult.Success) {
+                _currentUser.value = res.user
+                _currentSession.value = res.session
+                _currentTab.value = MainTab.HOME
+                _moreRoute.value = MoreRoute.MENU
+                _lastInteractionUtc.value = System.currentTimeMillis()
+            }
+            onResult(res)
+        }
+    }
+
+    fun updateMyPin(newPin: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        val user = _currentUser.value ?: return
+        viewModelScope.launch {
+            try {
+                val updated = repo.updateUserPin(user.id, newPin)
+                _currentUser.value = updated
+                onSuccess()
+            } catch (e: Exception) {
+                onError(e.message ?: "Failed to update PIN")
+            }
+        }
+    }
+
     fun loginWithPin(username: String, pin: String, onResult: (AuthResult) -> Unit) {
         viewModelScope.launch {
             val res = repo.loginWithPin(username, pin)
             if (res is AuthResult.Success) {
                 _currentUser.value = res.user
+                _currentSession.value = res.session
                 _currentTab.value = MainTab.HOME
                 _moreRoute.value = MoreRoute.MENU
                 _lastInteractionUtc.value = System.currentTimeMillis()
@@ -261,6 +419,7 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
             val res = repo.loginWithPassword(username, password)
             if (res is AuthResult.Success) {
                 _currentUser.value = res.user
+                _currentSession.value = res.session
                 _currentTab.value = MainTab.HOME
                 _moreRoute.value = MoreRoute.MENU
                 _lastInteractionUtc.value = System.currentTimeMillis()
@@ -287,8 +446,20 @@ class PosViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun lockSession() {
+        val sid = _currentSession.value?.id
+        val user = _currentUser.value
         _currentUser.value = null
+        _currentSession.value = null
+        _showAuthCreateFromSession.value = false
+        _authScreenMode.value = AuthScreenMode.LOGIN
+        viewModelScope.launch {
+            repo.logoutSession(sid, user?.id, user?.name)
+        }
     }
+
+    fun logout() = lockSession()
+
+    fun switchAccount() = lockSession()
 
     fun toggleLanguageQuick() {
         val next = if (currentLanguage() == AppLanguage.BN) "en" else "bn"

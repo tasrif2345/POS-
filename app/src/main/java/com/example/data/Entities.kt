@@ -45,25 +45,85 @@ data class BusinessSettingsEntity(
 
 @Entity(
     tableName = "users",
-    indices = [Index(value = ["username"], unique = true)]
+    indices = [
+        Index(value = ["username"], unique = true),
+        Index(value = ["email"], unique = true),
+        Index(value = ["role"])
+    ]
 )
 data class UserEntity(
     @PrimaryKey val id: String,
     val name: String,
     val username: String,
+    val email: String? = null,
+    val shopName: String = "",
     val role: String, // OWNER, MANAGER, CASHIER
     val passwordHash: String,
     val passwordSalt: String,
-    val pinHash: String,
-    val pinSalt: String,
+    val pinHash: String = "",
+    val pinSalt: String = "",
     val recoveryKeyHash: String? = null,
     val recoveryKeySalt: String? = null,
     val maxDiscountBps: Int = 500, // Cashier default 5%
     val canSeeCostProfit: Boolean = false, // Optional for Manager
-    val biometricEnabled: Boolean = false,
     val active: Boolean = true,
     val failedAttempts: Int = 0,
     val lockedUntilUtc: Long = 0L,
+    val lastLoginAtUtc: Long? = null,
+    val createdAtUtc: Long = System.currentTimeMillis(),
+    val updatedAtUtc: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "sessions",
+    foreignKeys = [
+        ForeignKey(
+            entity = UserEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["userId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["userId"]),
+        Index(value = ["tokenHash"], unique = true),
+        Index(value = ["active"])
+    ]
+)
+data class SessionEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val role: String,
+    val tokenHash: String, // SHA-256 hash of session token (never plaintext)
+    val issuedAtUtc: Long = System.currentTimeMillis(),
+    val expiresAtUtc: Long,
+    val revokedAtUtc: Long? = null,
+    val active: Boolean = true
+)
+
+@Entity(
+    tableName = "auth_attempts",
+    foreignKeys = [
+        ForeignKey(
+            entity = UserEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["userId"],
+            onDelete = ForeignKey.SET_NULL
+        )
+    ],
+    indices = [
+        Index(value = ["userId"]),
+        Index(value = ["createdAtUtc"])
+    ]
+)
+data class AuthAttemptEntity(
+    @PrimaryKey val id: String,
+    val userId: String? = null,
+    val roleAttempted: String = "",
+    val emailAttempted: String = "",
+    val method: String, // PASSWORD, PIN, RECOVERY, REGISTER
+    val success: Boolean,
+    val reason: String = "",
     val createdAtUtc: Long = System.currentTimeMillis()
 )
 

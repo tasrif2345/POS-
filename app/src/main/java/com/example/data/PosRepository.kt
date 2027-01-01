@@ -17,10 +17,22 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 sealed class AuthResult {
-    data class Success(val user: UserEntity) : AuthResult()
+    data class Success(
+        val user: UserEntity,
+        val session: SessionEntity? = null,
+        val rawSessionToken: String? = null
+    ) : AuthResult()
+    data class DisambiguationRequired(val candidates: List<UserEntity>) : AuthResult()
     data class LockedOut(val remainingSeconds: Long) : AuthResult()
     data class Failed(val message: String, val attemptsLeft: Int) : AuthResult()
 }
+
+data class RegistrationResult(
+    val user: UserEntity,
+    val recoveryKey: String?,
+    val session: SessionEntity,
+    val rawSessionToken: String
+)
 
 data class SaleDraftLine(
     val productId: String,
@@ -82,6 +94,11 @@ class PosRepository(
     val cashSessionsFlow: Flow<List<CashSessionEntity>> = dao.observeCashSessions()
     val auditLogsFlow: Flow<List<AuditLogEntity>> = dao.observeAuditLogs()
     val backupRecordsFlow: Flow<List<BackupRecordEntity>> = dao.observeBackupRecords()
+    val sessionsFlow: Flow<List<SessionEntity>> = dao.observeSessions()
+    val authAttemptsFlow: Flow<List<AuthAttemptEntity>> = dao.observeAuthAttempts()
+
+    private val sessionTtlMs = 12L * 60L * 60L * 1000L // 12 hours
+    private val appContext = context.applicationContext
 
     fun observeLedgerForParty(partyId: String): Flow<List<LedgerTransactionEntity>> =
         dao.observeLedgerForParty(partyId)
@@ -173,6 +190,149 @@ class PosRepository(
         owner to recoveryKey
     }
 
+    /**
+     * Complete offline Create Account flow matching the 4 required fields:
+     * 1. Email Address (unique, normalized lowercase)
+     * 2. User Role (OWNER / MANAGER / CASHIER — OWNER strictly restricted to initial setup or authorized Owner)
+     * 3. Password (hashed with Argon2id)
+     * 4. Shop Name
+     */
+    suspend fun createAccount(
+        email: String,
+        role: UserRole,
+        password: String,
+        shopName: String,
+        actor: RoleActor? = null,
+        languageCode: String = "bn"
+    ): RegistrationResult = withContext(Dispatchers.IO) {
+        val cleanEmail = Security.normalizeEmail(email)
+        require(Security.isValidEmail(cleanEmail)) { "Please enter a valid email address" }
+        require(password.length >= 6) { "Password must be at least 6 characters" }
+        val cleanShop = shopName.trim()
+        require(cleanShop.isNotBlank()) { "Shop name is required" }
+
+        val ownerCount = dao.countActiveOwners()
+        val ownerAlreadyExists = ownerCount > 0
+        PermissionPolicy.requireCanAssignRole(role, actor, ownerAlreadyExists)
+
+        val existingByEmail = dao.getUserByEmail(cleanEmail)
+        require(existingByEmail == null) { "An account with this email already exists" }
+
+        val derivedName = cleanEmail.substringBefore('@')
+            .replace('.', ' ')
+            .replace('_', ' ')
+            .split(' ')
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
+            .ifBlank { role.name.lowercase().replaceFirstChar { it.uppercase() } }
+
+        // Ensure unique username derived from email local part
+        var candidateUsername = cleanEmail.substringBefore('@').lowercase().replace(Regex("[^a-z0-9._-]"), "")
+        if (candidateUsername.isBlank()) candidateUsername = role.name.lowercase()
+        var uniqueUsername = candidateUsername
+        var suffix = 1
+        while (dao.getUserByUsername(uniqueUsername) != null) {
+            uniqueUsername = "${candidateUsername}_$suffix"
+            suffix++
+        }
+
+        val now = System.currentTimeMillis()
+        val isInitialOwnerSetup = !ownerAlreadyExists && role == UserRole.OWNER
+        val recoveryKey = if (isInitialOwnerSetup) Security.generateRecoveryKey() else null
+        val pwHash = Security.hashSecret(password)
+        val recHash = recoveryKey?.let { Security.hashSecret(Security.normalizeRecoveryKey(it)) }
+
+        val newUser = UserEntity(
+            id = UUID.randomUUID().toString(),
+            name = derivedName,
+            username = uniqueUsername,
+            email = cleanEmail,
+            shopName = cleanShop,
+            role = role.name,
+            passwordHash = pwHash.hashBase64,
+            passwordSalt = pwHash.saltBase64,
+            pinHash = "",
+            pinSalt = "",
+            recoveryKeyHash = recHash?.hashBase64,
+            recoveryKeySalt = recHash?.saltBase64,
+            maxDiscountBps = when (role) {
+                UserRole.OWNER -> 10000
+                UserRole.MANAGER -> 2500
+                UserRole.CASHIER -> 500
+            },
+            canSeeCostProfit = role == UserRole.OWNER,
+            active = true,
+            lastLoginAtUtc = now,
+            createdAtUtc = now,
+            updatedAtUtc = now
+        )
+
+        val rawToken = Security.generateSessionToken()
+        val session = SessionEntity(
+            id = UUID.randomUUID().toString(),
+            userId = newUser.id,
+            role = newUser.role,
+            tokenHash = Security.sha256Hex(rawToken),
+            issuedAtUtc = now,
+            expiresAtUtc = now + sessionTtlMs,
+            active = true
+        )
+
+        db.withTransaction {
+            val currentSettings = dao.getSettings()
+            if (currentSettings == null || !currentSettings.setupCompleted) {
+                dao.upsertSettings(
+                    BusinessSettingsEntity(
+                        id = "default",
+                        shopName = cleanShop,
+                        ownerName = if (role == UserRole.OWNER) derivedName else currentSettings?.ownerName.orEmpty(),
+                        languageCode = languageCode,
+                        receiptFooter = if (languageCode == "en") "Thank you for shopping with us!" else "ধন্যবাদ! আবার আসবেন।",
+                        setupCompleted = true,
+                        updatedAtUtc = now
+                    )
+                )
+                seedDefaultUnitsAndCategories()
+            } else if (role == UserRole.OWNER) {
+                dao.upsertSettings(currentSettings.copy(shopName = cleanShop, updatedAtUtc = now))
+            }
+
+            dao.upsertUser(newUser)
+            dao.revokeAllActiveSessions(now)
+            dao.upsertSession(session)
+            dao.insertAuthAttempt(
+                AuthAttemptEntity(
+                    id = UUID.randomUUID().toString(),
+                    userId = newUser.id,
+                    roleAttempted = role.name,
+                    emailAttempted = cleanEmail,
+                    method = "REGISTER",
+                    success = true,
+                    reason = if (isInitialOwnerSetup) "Initial Owner setup" else "Offline account created",
+                    createdAtUtc = now
+                )
+            )
+            dao.insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    action = if (isInitialOwnerSetup) "OWNER_SETUP_COMPLETED" else "ACCOUNT_CREATED",
+                    actorUserId = actor?.userId ?: newUser.id,
+                    actorNameSnapshot = actor?.name ?: newUser.name,
+                    entityType = "USER",
+                    entityId = newUser.id,
+                    summary = "Registered ${role.name} account ($cleanEmail) for shop '$cleanShop'"
+                )
+            )
+        }
+
+        persistSealedSession(session, rawToken)
+        RegistrationResult(newUser, recoveryKey, session, rawToken)
+    }
+
+    suspend fun ownerAccountExists(): Boolean = withContext(Dispatchers.IO) {
+        dao.countActiveOwners() > 0
+    }
+
     private suspend fun seedDefaultUnitsAndCategories() {
         val units = listOf(
             UnitEntity(id = "unit-pcs", code = "pcs", nameBn = "পিস", nameEn = "Piece", baseFactorMilli = 1000L),
@@ -252,6 +412,262 @@ class PosRepository(
         }
     }
 
+    /**
+     * Authenticates a user using ONLY Role + Password (matching the Loos POS Login UI).
+     * Never silently authenticates the wrong user: if multiple accounts share the same
+     * role and password, returns [AuthResult.DisambiguationRequired].
+     */
+    suspend fun loginWithRoleAndPassword(
+        role: UserRole,
+        password: String,
+        selectedUserId: String? = null
+    ): AuthResult = withContext(Dispatchers.IO) {
+        if (password.isEmpty()) return@withContext AuthResult.Failed("Password is required", 0)
+        val now = System.currentTimeMillis()
+        val roleUsers = dao.getUsersByRole(role.name)
+        val candidates = if (selectedUserId != null) {
+            roleUsers.filter { it.id == selectedUserId }
+        } else {
+            roleUsers
+        }
+
+        if (candidates.isEmpty()) {
+            dao.insertAuthAttempt(
+                AuthAttemptEntity(
+                    id = UUID.randomUUID().toString(),
+                    roleAttempted = role.name,
+                    method = "PASSWORD",
+                    success = false,
+                    reason = "No account registered for role",
+                    createdAtUtc = now
+                )
+            )
+            return@withContext AuthResult.Failed("No account registered for role ${role.name}", 0)
+        }
+
+        val activeCandidates = candidates.filter { it.active }
+        if (activeCandidates.isEmpty()) {
+            dao.insertAuthAttempt(
+                AuthAttemptEntity(
+                    id = UUID.randomUUID().toString(),
+                    userId = candidates.first().id,
+                    roleAttempted = role.name,
+                    method = "PASSWORD",
+                    success = false,
+                    reason = "Account disabled",
+                    createdAtUtc = now
+                )
+            )
+            return@withContext AuthResult.Failed("Account is disabled", 0)
+        }
+
+        val unlocked = activeCandidates.filter { it.lockedUntilUtc <= now }
+        if (unlocked.isEmpty()) {
+            val soonest = activeCandidates.minOf { it.lockedUntilUtc }
+            val remSec = ((soonest - now) / 1000L) + 1L
+            return@withContext AuthResult.LockedOut(remSec)
+        }
+
+        val matches = unlocked.filter { user ->
+            Security.verifySecret(password, user.passwordHash, user.passwordSalt)
+        }
+
+        if (matches.size == 1) {
+            return@withContext finalizeAuthenticatedLogin(matches.first(), password, method = "PASSWORD")
+        }
+
+        if (matches.size > 1) {
+            return@withContext AuthResult.DisambiguationRequired(matches)
+        }
+
+        // No matching password: increment failed attempts & enforce lockout
+        val maxAttempts = 5
+        var minAttemptsLeft = maxAttempts
+        var triggeredLockout = false
+        db.withTransaction {
+            unlocked.forEach { user ->
+                val nextAttempts = user.failedAttempts + 1
+                val lockedUntil = if (nextAttempts >= maxAttempts) now + 30_000L else 0L
+                if (lockedUntil > 0L) {
+                    triggeredLockout = true
+                    minAttemptsLeft = 0
+                } else {
+                    minAttemptsLeft = minAttemptsLeft.coerceAtMost(maxAttempts - nextAttempts)
+                }
+                dao.upsertUser(
+                    user.copy(
+                        failedAttempts = if (lockedUntil > 0L) 0 else nextAttempts,
+                        lockedUntilUtc = lockedUntil,
+                        updatedAtUtc = now
+                    )
+                )
+                dao.insertAuthAttempt(
+                    AuthAttemptEntity(
+                        id = UUID.randomUUID().toString(),
+                        userId = user.id,
+                        roleAttempted = role.name,
+                        emailAttempted = user.email.orEmpty(),
+                        method = "PASSWORD",
+                        success = false,
+                        reason = if (lockedUntil > 0L) "Locked out" else "Incorrect password",
+                        createdAtUtc = now
+                    )
+                )
+            }
+            dao.insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    action = "LOGIN_FAILED",
+                    actorUserId = unlocked.first().id,
+                    actorNameSnapshot = unlocked.first().name,
+                    entityType = "USER",
+                    entityId = role.name,
+                    summary = "Failed ${role.name} password login"
+                )
+            )
+        }
+        return@withContext if (triggeredLockout) {
+            AuthResult.LockedOut(30L)
+        } else {
+            AuthResult.Failed("Incorrect password", minAttemptsLeft)
+        }
+    }
+
+    private suspend fun finalizeAuthenticatedLogin(
+        user: UserEntity,
+        rawPasswordForUpgrade: String?,
+        method: String
+    ): AuthResult.Success {
+        val now = System.currentTimeMillis()
+        val upgradedPw = if (rawPasswordForUpgrade != null && !Security.isArgon2idHash(user.passwordHash)) {
+            Security.hashSecret(rawPasswordForUpgrade)
+        } else null
+
+        val updatedUser = user.copy(
+            passwordHash = upgradedPw?.hashBase64 ?: user.passwordHash,
+            passwordSalt = upgradedPw?.saltBase64 ?: user.passwordSalt,
+            failedAttempts = 0,
+            lockedUntilUtc = 0L,
+            lastLoginAtUtc = now,
+            updatedAtUtc = now
+        )
+
+        val rawToken = Security.generateSessionToken()
+        val session = SessionEntity(
+            id = UUID.randomUUID().toString(),
+            userId = updatedUser.id,
+            role = updatedUser.role,
+            tokenHash = Security.sha256Hex(rawToken),
+            issuedAtUtc = now,
+            expiresAtUtc = now + sessionTtlMs,
+            active = true
+        )
+
+        db.withTransaction {
+            dao.upsertUser(updatedUser)
+            dao.revokeAllActiveSessions(now)
+            dao.upsertSession(session)
+            dao.insertAuthAttempt(
+                AuthAttemptEntity(
+                    id = UUID.randomUUID().toString(),
+                    userId = updatedUser.id,
+                    roleAttempted = updatedUser.role,
+                    emailAttempted = updatedUser.email.orEmpty(),
+                    method = method,
+                    success = true,
+                    reason = if (upgradedPw != null) "Authenticated (upgraded to Argon2id)" else "Authenticated",
+                    createdAtUtc = now
+                )
+            )
+            dao.insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    action = "LOGIN_SUCCESS",
+                    actorUserId = updatedUser.id,
+                    actorNameSnapshot = updatedUser.name,
+                    entityType = "SESSION",
+                    entityId = session.id,
+                    summary = "${updatedUser.role} signed in via $method"
+                )
+            )
+        }
+
+        persistSealedSession(session, rawToken)
+        return AuthResult.Success(updatedUser, session, rawToken)
+    }
+
+    private fun persistSealedSession(session: SessionEntity, rawToken: String) {
+        val json = org.json.JSONObject().apply {
+            put("sessionId", session.id)
+            put("userId", session.userId)
+            put("role", session.role)
+            put("token", rawToken)
+            put("expiresAtUtc", session.expiresAtUtc)
+        }.toString()
+        runCatching { Security.saveEncryptedSession(appContext, json) }
+    }
+
+    suspend fun restoreActiveSession(): Pair<UserEntity, SessionEntity>? = withContext(Dispatchers.IO) {
+        val sealedJson = runCatching { Security.readEncryptedSession(appContext) }.getOrNull() ?: return@withContext null
+        val obj = runCatching { org.json.JSONObject(sealedJson) }.getOrNull() ?: return@withContext null
+        val token = obj.optString("token", "")
+        if (token.isBlank()) return@withContext null
+        val tokenHash = Security.sha256Hex(token)
+        val session = dao.getActiveSessionByTokenHash(tokenHash) ?: return@withContext null
+        val now = System.currentTimeMillis()
+        if (!session.active || session.expiresAtUtc <= now) {
+            dao.revokeSessionById(session.id, now)
+            Security.clearEncryptedSession(appContext)
+            return@withContext null
+        }
+        val user = dao.getUserById(session.userId) ?: return@withContext null
+        if (!user.active) {
+            dao.revokeSessionById(session.id, now)
+            Security.clearEncryptedSession(appContext)
+            return@withContext null
+        }
+        user to session
+    }
+
+    suspend fun logoutSession(sessionId: String?, actorUserId: String?, actorName: String?) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            if (sessionId != null) {
+                dao.revokeSessionById(sessionId, now)
+            } else {
+                dao.revokeAllActiveSessions(now)
+            }
+            if (actorUserId != null) {
+                dao.insertAuditLog(
+                    AuditLogEntity(
+                        id = UUID.randomUUID().toString(),
+                        action = "LOGOUT",
+                        actorUserId = actorUserId,
+                        actorNameSnapshot = actorName.orEmpty(),
+                        entityType = "SESSION",
+                        entityId = sessionId.orEmpty(),
+                        summary = "User signed out and session invalidated"
+                    )
+                )
+            }
+        }
+        runCatching { Security.clearEncryptedSession(appContext) }
+    }
+
+    suspend fun updateUserPin(userId: String, newPin: String): UserEntity = withContext(Dispatchers.IO) {
+        val clean = Accounting.normalizeDigits(newPin)
+        require(clean.length in 4..6 && clean.all { it.isDigit() }) { "PIN must be 4-6 digits" }
+        val user = dao.getUserById(userId) ?: error("User not found")
+        val pinHash = Security.hashSecret(clean)
+        val updated = user.copy(
+            pinHash = pinHash.hashBase64,
+            pinSalt = pinHash.saltBase64,
+            updatedAtUtc = System.currentTimeMillis()
+        )
+        dao.upsertUser(updated)
+        updated
+    }
+
     suspend fun loginWithPin(username: String, rawPin: String): AuthResult = withContext(Dispatchers.IO) {
         val user = dao.getUserByUsername(username.trim().lowercase())
             ?: return@withContext AuthResult.Failed("Account not found", 0)
@@ -271,20 +687,33 @@ class PosRepository(
             return AuthResult.LockedOut(((user.lockedUntilUtc - now) / 1000L) + 1L)
         }
         val valid = if (isPin) {
-            Security.verifySecret(secret, user.pinHash, user.pinSalt)
+            user.pinHash.isNotEmpty() && Security.verifySecret(secret, user.pinHash, user.pinSalt)
         } else {
             Security.verifySecret(secret, user.passwordHash, user.passwordSalt)
         }
         if (valid) {
-            if (user.failedAttempts != 0 || user.lockedUntilUtc != 0L) {
-                dao.upsertUser(user.copy(failedAttempts = 0, lockedUntilUtc = 0L))
-            }
-            return AuthResult.Success(user)
+            return finalizeAuthenticatedLogin(
+                user,
+                rawPasswordForUpgrade = if (!isPin) secret else null,
+                method = if (isPin) "PIN" else "PASSWORD"
+            )
         }
         val nextAttempts = user.failedAttempts + 1
         val maxAttempts = 5
         val lockedUntil = if (nextAttempts >= maxAttempts) now + 30_000L else 0L
         dao.upsertUser(user.copy(failedAttempts = if (lockedUntil > 0L) 0 else nextAttempts, lockedUntilUtc = lockedUntil))
+        dao.insertAuthAttempt(
+            AuthAttemptEntity(
+                id = UUID.randomUUID().toString(),
+                userId = user.id,
+                roleAttempted = user.role,
+                emailAttempted = user.email.orEmpty(),
+                method = if (isPin) "PIN" else "PASSWORD",
+                success = false,
+                reason = if (lockedUntil > 0L) "Locked out" else "Incorrect credentials",
+                createdAtUtc = now
+            )
+        )
         dao.insertAuditLog(
             AuditLogEntity(
                 id = UUID.randomUUID().toString(),
@@ -307,7 +736,7 @@ class PosRepository(
     suspend fun verifyApproverPin(pin: String): UserEntity? = withContext(Dispatchers.IO) {
         val cleanPin = Accounting.normalizeDigits(pin)
         val users = dao.getAllUsers().filter {
-            it.active && (it.role == UserRole.OWNER.name || it.role == UserRole.MANAGER.name)
+            it.active && it.pinHash.isNotEmpty() && (it.role == UserRole.OWNER.name || it.role == UserRole.MANAGER.name)
         }
         users.firstOrNull { Security.verifySecret(cleanPin, it.pinHash, it.pinSalt) }
     }
@@ -410,7 +839,6 @@ class PosRepository(
             recoveryKeySalt = existing?.recoveryKeySalt,
             maxDiscountBps = maxDiscountBps.coerceIn(0, 10000),
             canSeeCostProfit = if (role == UserRole.OWNER) true else if (role == UserRole.CASHIER) false else canSeeCostProfit,
-            biometricEnabled = existing?.biometricEnabled ?: false,
             active = if (existing?.role == UserRole.OWNER.name) true else active,
             createdAtUtc = existing?.createdAtUtc ?: System.currentTimeMillis()
         )

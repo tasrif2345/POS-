@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Universal POS"
+rootProject.name = "Loos POS"
 
 include(":app")

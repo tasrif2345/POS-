@@ -9,7 +9,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Home
@@ -22,12 +26,16 @@ import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PointOfSale
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,16 +45,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.AppLanguage
 import com.example.core.LocalStrings
 import com.example.data.BusinessSettingsEntity
+import com.example.ui.AuthScreenMode
 import com.example.ui.MainTab
 import com.example.ui.MoreRoute
 import com.example.ui.PosViewModel
+import com.example.ui.screens.AccountSecurityScreen
 import com.example.ui.screens.AuditLogScreen
 import com.example.ui.screens.BackupScreen
+import com.example.ui.screens.CreateAccountScreen
 import com.example.ui.screens.DayClosingScreen
 import com.example.ui.screens.ExpensesScreen
 import com.example.ui.screens.HomeScreen
@@ -54,7 +67,6 @@ import com.example.ui.screens.InvoiceDetailDialog
 import com.example.ui.screens.LedgerScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.MoreMenuScreen
-import com.example.ui.screens.OwnerSetupScreen
 import com.example.ui.screens.PrinterSettingsScreen
 import com.example.ui.screens.ProductsScreen
 import com.example.ui.screens.PurchasesScreen
@@ -80,6 +92,10 @@ private fun UniversalPosRoot(vm: PosViewModel = viewModel()) {
     val initialized by vm.initialized.collectAsStateWithLifecycle()
     val settingsState by vm.settings.collectAsStateWithLifecycle()
     val currentUser by vm.currentUser.collectAsStateWithLifecycle()
+    val currentSession by vm.currentSession.collectAsStateWithLifecycle()
+    val authScreenMode by vm.authScreenMode.collectAsStateWithLifecycle()
+    val showAuthCreateFromSession by vm.showAuthCreateFromSession.collectAsStateWithLifecycle()
+    val authAttempts by vm.authAttempts.collectAsStateWithLifecycle()
     val pendingRecoveryKey by vm.pendingRecoveryKey.collectAsStateWithLifecycle()
     val users by vm.users.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
@@ -109,6 +125,19 @@ private fun UniversalPosRoot(vm: PosViewModel = viewModel()) {
     val language = AppLanguage.fromCode(effectiveSettings.languageCode)
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> vm.onAppBackgrounded()
+                Lifecycle.Event.ON_START -> vm.onAppResumed()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(Unit) {
         vm.messages.collect { msg -> snackbarHostState.showSnackbar(msg) }
     }
@@ -123,21 +152,7 @@ private fun UniversalPosRoot(vm: PosViewModel = viewModel()) {
             return@UniversalPosTheme
         }
 
-        if (!effectiveSettings.setupCompleted) {
-            Scaffold(
-                contentWindowInsets = WindowInsets.safeDrawing,
-                snackbarHost = { SnackbarHost(snackbarHostState) }
-            ) { innerPadding ->
-                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                    OwnerSetupScreen(
-                        currentLanguage = language,
-                        onLanguageChange = { code -> vm.toggleLanguageQuick() },
-                        onCompleteSetup = vm::completeSetup
-                    )
-                }
-            }
-            return@UniversalPosTheme
-        }
+        val ownerExists = users.any { it.active && it.role == "OWNER" }
 
         if (pendingRecoveryKey != null) {
             RecoveryKeyOneTimeDialog(
@@ -146,19 +161,62 @@ private fun UniversalPosRoot(vm: PosViewModel = viewModel()) {
             )
         }
 
+        // Unauthenticated flow: Login <-> Create Account (ALWAYS both accessible!)
         if (currentUser == null) {
             Scaffold(
-                contentWindowInsets = WindowInsets.safeDrawing,
+                contentWindowInsets = WindowInsets.systemBars,
                 snackbarHost = { SnackbarHost(snackbarHostState) }
             ) { innerPadding ->
                 Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                    LoginScreen(
-                        shopName = effectiveSettings.shopName,
-                        users = users,
-                        onLoginPin = vm::loginWithPin,
-                        onLoginPassword = vm::loginWithPassword,
-                        onResetRecovery = vm::resetOwnerWithRecoveryKey,
-                        onToggleLanguage = vm::toggleLanguageQuick
+                    when (authScreenMode) {
+                        AuthScreenMode.CREATE_ACCOUNT -> {
+                            BackHandler(enabled = ownerExists) { vm.openLoginScreen() }
+                            CreateAccountScreen(
+                                existingShopName = effectiveSettings.shopName,
+                                ownerAlreadyExists = ownerExists,
+                                isSignedInOwner = false,
+                                currentLanguage = language,
+                                showBackButton = ownerExists,
+                                onBack = { vm.openLoginScreen() },
+                                onToggleLanguage = vm::toggleLanguageQuick,
+                                onGoToLogin = { vm.openLoginScreen() },
+                                onCreateAccount = vm::createAccount
+                            )
+                        }
+                        AuthScreenMode.LOGIN -> {
+                            LoginScreen(
+                                shopName = effectiveSettings.shopName,
+                                currentLanguage = language,
+                                onLoginRolePassword = vm::loginWithRoleAndPassword,
+                                onResetRecovery = vm::resetOwnerWithRecoveryKey,
+                                onToggleLanguage = vm::toggleLanguageQuick,
+                                onGoToCreateAccount = { vm.openCreateAccountScreen(fromSignedInSession = false) }
+                            )
+                        }
+                    }
+                }
+            }
+            return@UniversalPosTheme
+        }
+
+        // Authenticated Owner opening Create Account directly from Account & Security
+        if (showAuthCreateFromSession) {
+            Scaffold(
+                contentWindowInsets = WindowInsets.systemBars,
+                snackbarHost = { SnackbarHost(snackbarHostState) }
+            ) { innerPadding ->
+                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    BackHandler { vm.closeCreateAccountFromSession() }
+                    CreateAccountScreen(
+                        existingShopName = effectiveSettings.shopName,
+                        ownerAlreadyExists = ownerExists,
+                        isSignedInOwner = currentUser?.role == "OWNER",
+                        currentLanguage = language,
+                        showBackButton = true,
+                        onBack = { vm.closeCreateAccountFromSession() },
+                        onToggleLanguage = vm::toggleLanguageQuick,
+                        onGoToLogin = { vm.closeCreateAccountFromSession() },
+                        onCreateAccount = vm::createAccount
                     )
                 }
             }
@@ -173,32 +231,56 @@ private fun UniversalPosRoot(vm: PosViewModel = viewModel()) {
         val showBottomBar = !(currentTab == MainTab.MORE && moreRoute != MoreRoute.MENU)
 
         Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
+            contentWindowInsets = WindowInsets.systemBars,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (showBottomBar) {
-                    NavigationBar {
-                        val tabs = listOf(
-                            Triple(MainTab.HOME, s.tabHome, Icons.Filled.Home to Icons.Outlined.Home),
-                            Triple(MainTab.SALES, s.tabSales, Icons.Filled.PointOfSale to Icons.Outlined.PointOfSale),
-                            Triple(MainTab.PRODUCTS, s.tabProducts, Icons.Filled.Inventory2 to Icons.Outlined.Inventory2),
-                            Triple(MainTab.LEDGER, s.tabLedger, Icons.Filled.AccountBalanceWallet to Icons.Outlined.AccountBalanceWallet),
-                            Triple(MainTab.MORE, s.tabMore, Icons.Filled.MoreHoriz to Icons.Outlined.MoreHoriz)
-                        )
-                        tabs.forEach { (tab, label, icons) ->
-                            val selected = currentTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { vm.setTab(tab) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) icons.first else icons.second,
-                                        contentDescription = label
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 4.dp
+                    ) {
+                        androidx.compose.foundation.layout.Column {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 0.dp
+                            ) {
+                                val tabs = listOf(
+                                    Triple(MainTab.HOME, s.tabHome, Icons.Filled.Home to Icons.Outlined.Home),
+                                    Triple(MainTab.SALES, s.tabSales, Icons.Filled.PointOfSale to Icons.Outlined.PointOfSale),
+                                    Triple(MainTab.PRODUCTS, s.tabProducts, Icons.Filled.Inventory2 to Icons.Outlined.Inventory2),
+                                    Triple(MainTab.LEDGER, s.tabLedger, Icons.Filled.AccountBalanceWallet to Icons.Outlined.AccountBalanceWallet),
+                                    Triple(MainTab.MORE, s.tabMore, Icons.Filled.MoreHoriz to Icons.Outlined.MoreHoriz)
+                                )
+                                tabs.forEach { (tab, label, icons) ->
+                                    val selected = currentTab == tab
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { vm.setTab(tab) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                        ),
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) icons.first else icons.second,
+                                                contentDescription = label
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                maxLines = 1,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
                                     )
-                                },
-                                label = { Text(label, maxLines = 1) },
-                                modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
-                            )
+                                }
+                            }
                         }
                     }
                 }
@@ -290,6 +372,16 @@ private fun UniversalPosRoot(vm: PosViewModel = viewModel()) {
                             users = users,
                             onBack = vm::backFromMoreSubRoute
                         )
+                        MoreRoute.SECURITY -> currentUser?.let { activeUser ->
+                            AccountSecurityScreen(
+                                vm = vm,
+                                currentUser = activeUser,
+                                currentSession = currentSession,
+                                authAttempts = authAttempts,
+                                onOpenCreateAccount = { vm.openCreateAccountScreen(fromSignedInSession = true) },
+                                onBack = vm::backFromMoreSubRoute
+                            )
+                        }
                         MoreRoute.SETTINGS -> SettingsScreen(
                             vm = vm,
                             settings = effectiveSettings,

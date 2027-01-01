@@ -19,10 +19,10 @@ private val PosLightColorScheme = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = SlateBlueContainerLight,
     onPrimaryContainer = MediumSlateBlueDeep,
-    secondary = InkBlack,
+    secondary = GraphiteBlack,
     onSecondary = Color.White,
     secondaryContainer = LightSurfaceVariant,
-    onSecondaryContainer = InkBlack,
+    onSecondaryContainer = GraphiteBlack,
     tertiary = AmberWarning,
     onTertiary = Color.White,
     tertiaryContainer = AmberContainerLight,
@@ -69,9 +69,9 @@ private val PosDarkColorScheme = darkColorScheme(
 )
 
 private val PosShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
     extraLarge = RoundedCornerShape(24.dp)
 )
 

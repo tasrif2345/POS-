@@ -68,7 +68,7 @@ class BackupManager(
 
             val payloadBytes = payload.toString().toByteArray(Charsets.UTF_8)
             JSONObject().apply {
-                put("app", "UniversalPOS")
+                put("app", "LoosPOS")
                 put("schemaVersion", SCHEMA_VERSION)
                 put("exportedAtUtc", System.currentTimeMillis())
                 put("payloadSha256", Security.sha256Hex(payloadBytes))
@@ -105,7 +105,8 @@ class BackupManager(
         }
 
         val root = JSONObject(String(decrypted, Charsets.UTF_8))
-        require(root.optString("app") == "UniversalPOS") { "Not a valid Universal POS backup file" }
+        val appId = root.optString("app")
+        require(appId == "LoosPOS" || appId == "UniversalPOS") { "Not a valid Loos POS backup file" }
         val version = root.optInt("schemaVersion", -1)
         require(version == SCHEMA_VERSION) { "Unsupported backup schema version: $version" }
         val exportedAt = root.optLong("exportedAtUtc", 0L)
@@ -157,6 +158,8 @@ class BackupManager(
             dao.clearParties()
             dao.clearCategories()
             dao.clearUnits()
+            dao.clearSessions()
+            dao.clearAuthAttempts()
             dao.clearUsers()
             dao.clearSettings()
 
@@ -258,25 +261,32 @@ class BackupManager(
     )
 
     private fun userToJson(u: UserEntity) = JSONObject().apply {
-        put("id", u.id); put("name", u.name); put("username", u.username); put("role", u.role)
+        put("id", u.id); put("name", u.name); put("username", u.username)
+        put("email", u.email ?: JSONObject.NULL); put("shopName", u.shopName)
+        put("role", u.role)
         put("passwordHash", u.passwordHash); put("passwordSalt", u.passwordSalt)
         put("pinHash", u.pinHash); put("pinSalt", u.pinSalt)
         put("recoveryKeyHash", u.recoveryKeyHash ?: JSONObject.NULL)
         put("recoveryKeySalt", u.recoveryKeySalt ?: JSONObject.NULL)
         put("maxDiscountBps", u.maxDiscountBps); put("canSeeCostProfit", u.canSeeCostProfit)
-        put("biometricEnabled", u.biometricEnabled); put("active", u.active)
-        put("createdAtUtc", u.createdAtUtc)
+        put("active", u.active)
+        put("lastLoginAtUtc", u.lastLoginAtUtc ?: JSONObject.NULL)
+        put("createdAtUtc", u.createdAtUtc); put("updatedAtUtc", u.updatedAtUtc)
     }
 
     private fun userFromJson(j: JSONObject) = UserEntity(
         id = j.getString("id"), name = j.getString("name"), username = j.getString("username"),
+        email = if (j.isNull("email")) null else j.optString("email").ifBlank { null },
+        shopName = j.optString("shopName", ""),
         role = j.getString("role"), passwordHash = j.getString("passwordHash"), passwordSalt = j.getString("passwordSalt"),
-        pinHash = j.getString("pinHash"), pinSalt = j.getString("pinSalt"),
+        pinHash = j.optString("pinHash", ""), pinSalt = j.optString("pinSalt", ""),
         recoveryKeyHash = if (j.isNull("recoveryKeyHash")) null else j.optString("recoveryKeyHash"),
         recoveryKeySalt = if (j.isNull("recoveryKeySalt")) null else j.optString("recoveryKeySalt"),
         maxDiscountBps = j.optInt("maxDiscountBps", 500), canSeeCostProfit = j.optBoolean("canSeeCostProfit", false),
-        biometricEnabled = j.optBoolean("biometricEnabled", false), active = j.optBoolean("active", true),
-        createdAtUtc = j.optLong("createdAtUtc", System.currentTimeMillis())
+        active = j.optBoolean("active", true),
+        lastLoginAtUtc = if (j.isNull("lastLoginAtUtc")) null else j.optLong("lastLoginAtUtc"),
+        createdAtUtc = j.optLong("createdAtUtc", System.currentTimeMillis()),
+        updatedAtUtc = j.optLong("updatedAtUtc", System.currentTimeMillis())
     )
 
     private fun categoryToJson(c: CategoryEntity) = JSONObject().apply {

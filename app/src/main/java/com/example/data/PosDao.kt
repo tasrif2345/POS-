@@ -29,17 +29,55 @@ interface PosDao {
     @Query("SELECT * FROM users WHERE username = :username LIMIT 1")
     suspend fun getUserByUsername(username: String): UserEntity?
 
+    @Query("SELECT * FROM users WHERE LOWER(email) = LOWER(:email) LIMIT 1")
+    suspend fun getUserByEmail(email: String): UserEntity?
+
+    @Query("SELECT * FROM users WHERE role = :role ORDER BY createdAtUtc ASC")
+    suspend fun getUsersByRole(role: String): List<UserEntity>
+
     @Query("SELECT * FROM users WHERE id = :id LIMIT 1")
     suspend fun getUserById(id: String): UserEntity?
 
-    @Query("SELECT * FROM users WHERE role = 'OWNER' LIMIT 1")
+    @Query("SELECT * FROM users WHERE role = 'OWNER' AND active = 1 LIMIT 1")
     suspend fun getOwnerUser(): UserEntity?
+
+    @Query("SELECT COUNT(*) FROM users WHERE role = 'OWNER' AND active = 1")
+    suspend fun countActiveOwners(): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertUser(user: UserEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertUsers(users: List<UserEntity>)
+
+    // Sessions
+    @Query("SELECT * FROM sessions WHERE tokenHash = :tokenHash AND active = 1 LIMIT 1")
+    suspend fun getActiveSessionByTokenHash(tokenHash: String): SessionEntity?
+
+    @Query("SELECT * FROM sessions WHERE active = 1 ORDER BY issuedAtUtc DESC LIMIT 1")
+    suspend fun getLatestActiveSession(): SessionEntity?
+
+    @Query("SELECT * FROM sessions ORDER BY issuedAtUtc DESC LIMIT 50")
+    fun observeSessions(): Flow<List<SessionEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSession(session: SessionEntity)
+
+    @Query("UPDATE sessions SET active = 0, revokedAtUtc = :revokedAtUtc WHERE active = 1")
+    suspend fun revokeAllActiveSessions(revokedAtUtc: Long)
+
+    @Query("UPDATE sessions SET active = 0, revokedAtUtc = :revokedAtUtc WHERE id = :sessionId")
+    suspend fun revokeSessionById(sessionId: String, revokedAtUtc: Long)
+
+    @Query("UPDATE sessions SET active = 0, revokedAtUtc = :revokedAtUtc WHERE userId = :userId AND active = 1")
+    suspend fun revokeSessionsForUser(userId: String, revokedAtUtc: Long)
+
+    // Auth Attempts
+    @Query("SELECT * FROM auth_attempts ORDER BY createdAtUtc DESC LIMIT 100")
+    fun observeAuthAttempts(): Flow<List<AuthAttemptEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAuthAttempt(attempt: AuthAttemptEntity)
 
     // Categories
     @Query("SELECT * FROM categories WHERE archived = 0 ORDER BY nameEn ASC")
@@ -284,6 +322,8 @@ interface PosDao {
     @Query("DELETE FROM parties") suspend fun clearParties()
     @Query("DELETE FROM categories") suspend fun clearCategories()
     @Query("DELETE FROM units") suspend fun clearUnits()
+    @Query("DELETE FROM sessions") suspend fun clearSessions()
+    @Query("DELETE FROM auth_attempts") suspend fun clearAuthAttempts()
     @Query("DELETE FROM users") suspend fun clearUsers()
     @Query("DELETE FROM business_settings") suspend fun clearSettings()
 }
