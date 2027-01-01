@@ -81,6 +81,7 @@ import com.example.data.UnitEntity
 import com.example.ui.CartItemState
 import com.example.ui.PosViewModel
 import com.example.ui.components.ApprovalPinDialog
+import com.example.ui.components.BarcodeScannerDialog
 import com.example.ui.components.CleanCard
 import com.example.ui.components.DetailRow
 import com.example.ui.components.EmptyState
@@ -378,36 +379,14 @@ fun SalesScreen(
     }
 
     if (showBarcodeDialog) {
-        var codeInput by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showBarcodeDialog = false },
-            title = { Text(s.barcode) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Enter or scan with a Bluetooth HID scanner (EAN-13, EAN-8, UPC, Code 128, QR).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = codeInput,
-                        onValueChange = { codeInput = it },
-                        label = { Text(s.barcode) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+        BarcodeScannerDialog(
+            onBarcodeScanned = { scannedCode ->
+                showBarcodeDialog = false
+                vm.addByBarcode(scannedCode) {
+                    vm.emitMessage("${s.barcodeNotFound}: $scannedCode")
                 }
             },
-            dismissButton = { OutlinedButton(onClick = { showBarcodeDialog = false }) { Text(s.cancel) } },
-            confirmButton = {
-                Button(onClick = {
-                    val trimmed = codeInput.trim()
-                    if (trimmed.isNotEmpty()) {
-                        vm.addByBarcode(trimmed) { vm.emitMessage(s.barcodeNotFound) }
-                        showBarcodeDialog = false
-                    }
-                }) { Text(s.add) }
-            }
+            onDismiss = { showBarcodeDialog = false }
         )
     }
 

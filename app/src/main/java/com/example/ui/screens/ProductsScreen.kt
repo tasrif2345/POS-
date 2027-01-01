@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.UploadFile
@@ -73,6 +74,7 @@ import com.example.data.CategoryEntity
 import com.example.data.ProductEntity
 import com.example.data.UnitEntity
 import com.example.ui.PosViewModel
+import com.example.ui.components.BarcodeScannerDialog
 import com.example.ui.components.CleanCard
 import com.example.ui.components.EmptyState
 import com.example.ui.components.PosSearchField
@@ -102,6 +104,7 @@ fun ProductsScreen(
     var historyProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var showCatUnitDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+    var showSearchScanner by remember { mutableStateOf(false) }
 
     val unitsMap = remember(units) { units.associateBy { it.id } }
     val catMap = remember(categories) { categories.associateBy { it.id } }
@@ -168,6 +171,9 @@ fun ProductsScreen(
                     value = query,
                     onValueChange = { query = it },
                     placeholder = s.searchOrBarcode,
+                    trailingIcon = Icons.Outlined.QrCodeScanner,
+                    trailingContentDesc = s.barcode,
+                    onTrailingClick = { showSearchScanner = true },
                     testTag = "products_search"
                 )
                 Row(
@@ -363,6 +369,16 @@ fun ProductsScreen(
             onDismiss = { showImportDialog = false }
         )
     }
+
+    if (showSearchScanner) {
+        BarcodeScannerDialog(
+            onBarcodeScanned = { scanned ->
+                query = scanned
+                showSearchScanner = false
+            },
+            onDismiss = { showSearchScanner = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -395,6 +411,7 @@ private fun ProductEditorSheet(
 
     var catExpanded by remember { mutableStateOf(false) }
     var unitExpanded by remember { mutableStateOf(false) }
+    var scanTarget by remember { mutableStateOf<String?>(null) } // "primary" or "secondary"
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -419,12 +436,22 @@ private fun ProductEditorSheet(
                 OutlinedTextField(
                     value = barcode, onValueChange = { barcode = it },
                     label = { Text(s.barcode) }, singleLine = true,
+                    trailingIcon = {
+                        IconButton(onClick = { scanTarget = "primary" }) {
+                            Icon(Icons.Outlined.QrCodeScanner, contentDescription = s.barcode, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    },
                     modifier = Modifier.weight(1f)
                 )
             }
             OutlinedTextField(
                 value = secBarcode, onValueChange = { secBarcode = it },
                 label = { Text("${s.secondaryBarcode} (${s.optional})") }, singleLine = true,
+                trailingIcon = {
+                    IconButton(onClick = { scanTarget = "secondary" }) {
+                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = s.secondaryBarcode, tint = MaterialTheme.colorScheme.primary)
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -525,6 +552,16 @@ private fun ProductEditorSheet(
             }
             Spacer(Modifier.height(20.dp))
         }
+    }
+
+    if (scanTarget != null) {
+        BarcodeScannerDialog(
+            onBarcodeScanned = { scanned ->
+                if (scanTarget == "secondary") secBarcode = scanned else barcode = scanned
+                scanTarget = null
+            },
+            onDismiss = { scanTarget = null }
+        )
     }
 }
 
