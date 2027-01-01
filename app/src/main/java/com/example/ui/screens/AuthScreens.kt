@@ -89,20 +89,24 @@ import com.example.data.AuthResult
 import com.example.data.UserEntity
 import com.example.ui.components.PinKeypad
 
-// Warm amber-gold visual tokens matching the user's reference login design
-private val AmberGoldLight = Color(0xFFFFCF5C)
-private val AmberGoldMid = Color(0xFFFFB238)
-private val AmberGoldDeep = Color(0xFFFA9422)
-private val AmberAccentText = Color(0xFFF39C12)
+// 60-30-10 visual tokens: 60% White, 30% Black/Charcoal, 10% Medium Slate Blue (#7B68EE)
+private val SlateBlueWaveLight = Color(0xFFA99BF8)
+private val SlateBlueWaveMid = Color(0xFF7B68EE)
+private val SlateBlueWaveDeep = Color(0xFF5A45DC)
+private val SlateBlueBackLight = Color(0xFFC4B9FB)
+private val SlateBlueBackMid = Color(0xFF8C7BF2)
+private val SlateBlueSoftTint = Color(0xFFF0EEFD)
+private val SlateBlueDeepInk = Color(0xFF2B2166)
 private val AuthLightCanvas = Color(0xFFFFFFFF)
-private val AuthMutedLabel = Color(0xFF8C919A)
-private val AuthHairline = Color(0xFFE6E8EC)
+private val AuthInkBlack = Color(0xFF111318)
+private val AuthMutedLabel = Color(0xFF5F6673)
+private val AuthHairline = Color(0xFFE7E9F0)
 
 /**
- * Decorative sculptural amber ribbon tucked into the top-right corner, matching the reference UI.
+ * Decorative sculptural Medium Slate Blue ribbon tucked into the top-right corner, matching the reference UI.
  */
 @Composable
-private fun TopRightAmberWave(modifier: Modifier = Modifier) {
+private fun TopRightAccentWave(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -127,7 +131,7 @@ private fun TopRightAmberWave(modifier: Modifier = Modifier) {
         drawPath(
             path = backPath,
             brush = Brush.linearGradient(
-                colors = listOf(Color(0xFFFFD87A), Color(0xFFFFB03B))
+                colors = listOf(SlateBlueBackLight, SlateBlueBackMid)
             )
         )
 
@@ -151,7 +155,7 @@ private fun TopRightAmberWave(modifier: Modifier = Modifier) {
         drawPath(
             path = frontPath,
             brush = Brush.linearGradient(
-                colors = listOf(AmberGoldLight, AmberGoldMid, AmberGoldDeep)
+                colors = listOf(SlateBlueWaveLight, SlateBlueWaveMid, SlateBlueWaveDeep)
             )
         )
     }
@@ -183,16 +187,17 @@ private fun ReferenceAuthField(
     val elevation by animateDpAsState(targetValue = if (elevated) 10.dp else 0.dp, animationSpec = tween(180), label = "field_elev")
     val cardColor by animateColorAsState(
         targetValue = if (elevated) {
-            if (isDark) Color(0xFF1F262C) else Color.White
+            if (isDark) Color(0xFF1A1E29) else Color.White
         } else {
             Color.Transparent
         },
         animationSpec = tween(180),
         label = "field_bg"
     )
-    val textColor = if (isDark) Color(0xFFF3F5F7) else Color(0xFF1D2228)
-    val labelColor = if (isDark) Color(0xFF9EA7B2) else AuthMutedLabel
-    val dividerColor = if (isDark) Color(0xFF2C343B) else AuthHairline
+    val textColor = if (isDark) Color(0xFFF5F6FA) else AuthInkBlack
+    val labelColor = if (isDark) Color(0xFFA0A7B8) else AuthMutedLabel
+    val dividerColor = if (isDark) Color(0xFF252B38) else AuthHairline
+    val accentColor = MaterialTheme.colorScheme.primary
 
     Surface(
         modifier = modifier
@@ -224,7 +229,7 @@ private fun ReferenceAuthField(
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
-                    tint = if (focused) AmberAccentText else labelColor,
+                    tint = if (focused) accentColor else labelColor,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(12.dp))
@@ -262,7 +267,7 @@ private fun ReferenceAuthField(
                                     fontWeight = FontWeight.SemiBold,
                                     fontFamily = MaterialTheme.typography.bodyLarge.fontFamily
                                 ),
-                                cursorBrush = SolidColor(AmberGoldDeep),
+                                cursorBrush = SolidColor(accentColor),
                                 visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = keyboardType,
@@ -288,7 +293,7 @@ private fun ReferenceAuthField(
                     ) {
                         Text(
                             text = trailingActionText.uppercase(),
-                            color = AmberAccentText,
+                            color = accentColor,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.4.sp
@@ -308,19 +313,19 @@ private fun ReferenceAuthField(
 }
 
 /**
- * Right-aligned warm amber gradient pill CTA button with trailing arrow icon (`LOGIN →` / `SIGN UP →`).
+ * Right-aligned Medium Slate Blue gradient pill CTA button with trailing arrow icon (`LOGIN →` / `SIGN UP →`).
  */
 @Composable
-private fun AmberGradientPillButton(
+private fun SlateBluePillButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
     val brush = if (enabled) {
-        Brush.horizontalGradient(listOf(AmberGoldLight, AmberGoldMid, AmberGoldDeep))
+        Brush.horizontalGradient(listOf(SlateBlueWaveLight, SlateBlueWaveMid, SlateBlueWaveDeep))
     } else {
-        Brush.horizontalGradient(listOf(Color(0xFFD5D9DF), Color(0xFFC0C5CD)))
+        Brush.horizontalGradient(listOf(Color(0xFFD5D8E0), Color(0xFFC0C5D0)))
     }
     Box(
         modifier = modifier
@@ -328,8 +333,8 @@ private fun AmberGradientPillButton(
             .shadow(
                 elevation = if (enabled) 10.dp else 0.dp,
                 shape = RoundedCornerShape(50),
-                ambientColor = AmberGoldDeep.copy(alpha = 0.45f),
-                spotColor = AmberGoldDeep.copy(alpha = 0.45f)
+                ambientColor = SlateBlueWaveDeep.copy(alpha = 0.42f),
+                spotColor = SlateBlueWaveDeep.copy(alpha = 0.42f)
             )
             .clip(RoundedCornerShape(50))
             .background(brush)
@@ -379,8 +384,9 @@ fun OwnerSetupScreen(
     val isBn = s.language == AppLanguage.BN
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val canvasColor = if (isDark) MaterialTheme.colorScheme.background else AuthLightCanvas
-    val headingColor = if (isDark) Color(0xFFF3F5F7) else Color(0xFF1A1E24)
-    val subtitleColor = if (isDark) Color(0xFF9EA7B2) else AuthMutedLabel
+    val headingColor = if (isDark) Color(0xFFF5F6FA) else AuthInkBlack
+    val subtitleColor = if (isDark) Color(0xFFA0A7B8) else AuthMutedLabel
+    val accentColor = MaterialTheme.colorScheme.primary
 
     var shopName by remember { mutableStateOf("") }
     var ownerName by remember { mutableStateOf("") }
@@ -398,7 +404,7 @@ fun OwnerSetupScreen(
             .background(canvasColor)
             .imePadding()
     ) {
-        TopRightAmberWave(
+        TopRightAccentWave(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .size(width = 165.dp, height = 110.dp)
@@ -413,7 +419,7 @@ fun OwnerSetupScreen(
                 .padding(horizontal = 28.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Top controls row (matches clean minimal left back/language slot opposite top-right amber wave)
+            // Top controls row (matches clean minimal left back/language slot opposite top-right wave)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -524,7 +530,7 @@ fun OwnerSetupScreen(
                     onCheckedChange = { loadStarter = it },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
-                        checkedTrackColor = AmberGoldDeep
+                        checkedTrackColor = SlateBlueWaveMid
                     )
                 )
             }
@@ -551,7 +557,7 @@ fun OwnerSetupScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
-                AmberGradientPillButton(
+                SlateBluePillButton(
                     text = if (isBn) "শুরু করুন" else "Sign Up",
                     onClick = {
                         onCompleteSetup(
@@ -585,7 +591,7 @@ fun OwnerSetupScreen(
                     text = if (isBn) "English" else "বাংলা",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Bold,
-                    color = AmberAccentText,
+                    color = accentColor,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onLanguageChange(if (currentLanguage == AppLanguage.BN) "en" else "bn") }
@@ -605,7 +611,7 @@ fun RecoveryKeyOneTimeDialog(
     val s = LocalStrings.current
     AlertDialog(
         onDismissRequest = {},
-        icon = { Icon(Icons.Outlined.Key, contentDescription = null, tint = AmberAccentText) },
+        icon = { Icon(Icons.Outlined.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
         title = { Text(s.recoveryKeyTitle) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -616,8 +622,8 @@ fun RecoveryKeyOneTimeDialog(
                 )
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFFFFF8E7),
-                    border = BorderStroke(1.dp, AmberGoldMid),
+                    color = SlateBlueSoftTint,
+                    border = BorderStroke(1.dp, SlateBlueWaveMid),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -627,7 +633,7 @@ fun RecoveryKeyOneTimeDialog(
                         fontSize = 18.sp,
                         letterSpacing = 1.5.sp,
                         textAlign = TextAlign.Center,
-                        color = Color(0xFF3D2800),
+                        color = SlateBlueDeepInk,
                         modifier = Modifier.padding(16.dp)
                     )
                 }
@@ -657,8 +663,9 @@ fun LoginScreen(
     val isBn = s.language == AppLanguage.BN
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val canvasColor = if (isDark) MaterialTheme.colorScheme.background else AuthLightCanvas
-    val headingColor = if (isDark) Color(0xFFF3F5F7) else Color(0xFF1A1E24)
-    val subtitleColor = if (isDark) Color(0xFF9EA7B2) else AuthMutedLabel
+    val headingColor = if (isDark) Color(0xFFF5F6FA) else AuthInkBlack
+    val subtitleColor = if (isDark) Color(0xFFA0A7B8) else AuthMutedLabel
+    val accentColor = MaterialTheme.colorScheme.primary
 
     val activeUsers = remember(users) { users.filter { it.active } }
     var selectedUser by remember(activeUsers) { mutableStateOf(activeUsers.firstOrNull()) }
@@ -696,7 +703,7 @@ fun LoginScreen(
             .background(canvasColor)
             .imePadding()
     ) {
-        TopRightAmberWave(
+        TopRightAccentWave(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .size(width = 165.dp, height = 112.dp)
@@ -763,13 +770,21 @@ fun LoginScreen(
                                         errorMsg = null
                                     },
                                 shape = RoundedCornerShape(50),
-                                color = if (selected) Color(0xFFFFF3D6) else Color.Transparent,
-                                border = BorderStroke(1.dp, if (selected) AmberGoldMid else AuthHairline)
+                                color = if (selected) {
+                                    if (isDark) MaterialTheme.colorScheme.primaryContainer else SlateBlueSoftTint
+                                } else {
+                                    Color.Transparent
+                                },
+                                border = BorderStroke(1.dp, if (selected) accentColor else if (isDark) Color(0xFF252B38) else AuthHairline)
                             ) {
                                 Text(
                                     text = "${u.name} (${u.role})",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) Color(0xFF7A4B00) else subtitleColor,
+                                    color = if (selected) {
+                                        if (isDark) MaterialTheme.colorScheme.onPrimaryContainer else SlateBlueDeepInk
+                                    } else {
+                                        subtitleColor
+                                    },
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                 )
                             }
@@ -829,7 +844,7 @@ fun LoginScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        AmberGradientPillButton(
+                        SlateBluePillButton(
                             text = if (isBn) "লগইন" else "Login",
                             onClick = {
                                 if (password.isNotEmpty() && effectiveUsername.isNotEmpty()) {
@@ -882,7 +897,7 @@ fun LoginScreen(
                     text = if (usePinKeypad) s.loginWithPassword else s.loginWithPin,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
-                    color = AmberAccentText,
+                    color = accentColor,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(

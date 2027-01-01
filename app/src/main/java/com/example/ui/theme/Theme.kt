@@ -15,14 +15,14 @@ import com.example.core.LocalStrings
 import com.example.core.stringsFor
 
 private val PosLightColorScheme = lightColorScheme(
-    primary = EmeraldPrimary,
+    primary = MediumSlateBlue,
     onPrimary = Color.White,
-    primaryContainer = EmeraldContainerLight,
-    onPrimaryContainer = EmeraldPrimary,
-    secondary = SlateSecondary,
+    primaryContainer = SlateBlueContainerLight,
+    onPrimaryContainer = MediumSlateBlueDeep,
+    secondary = InkBlack,
     onSecondary = Color.White,
-    secondaryContainer = SlateContainerLight,
-    onSecondaryContainer = LightOnSurface,
+    secondaryContainer = LightSurfaceVariant,
+    onSecondaryContainer = InkBlack,
     tertiary = AmberWarning,
     onTertiary = Color.White,
     tertiaryContainer = AmberContainerLight,
@@ -42,13 +42,13 @@ private val PosLightColorScheme = lightColorScheme(
 )
 
 private val PosDarkColorScheme = darkColorScheme(
-    primary = EmeraldPrimaryDark,
-    onPrimary = Color(0xFF06211C),
-    primaryContainer = EmeraldContainerDark,
-    onPrimaryContainer = EmeraldPrimaryDark,
-    secondary = Color(0xFF9FB0BC),
-    onSecondary = Color(0xFF13191D),
-    secondaryContainer = SlateContainerDark,
+    primary = MediumSlateBlueLight,
+    onPrimary = Color(0xFF140D3A),
+    primaryContainer = SlateBlueContainerDark,
+    onPrimaryContainer = Color(0xFFDDD6FE),
+    secondary = Color(0xFFE8EAF2),
+    onSecondary = Color(0xFF111318),
+    secondaryContainer = DarkSurfaceVariant,
     onSecondaryContainer = DarkOnSurface,
     tertiary = Color(0xFFF5B65B),
     onTertiary = Color(0xFF2B1B04),
